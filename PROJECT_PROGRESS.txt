@@ -1,0 +1,105 @@
+ResearchHub Phase 2 completion record
+=====================================
+
+Completed in this update
+------------------------
+
+1. Added a visible Administrator Login option below the Student Account and Faculty Account choices on registration.
+2. Added a dedicated /admin-login page with:
+   - email and password fields;
+   - show/hide password control;
+   - login action;
+   - forgot-password link;
+   - back-to-main-login link.
+3. Administrator login uses Supabase email/password authentication and then verifies the trusted profiles row. Access requires role=admin, account_status=active, and approval_status=approved. No administrator registration route or hardcoded credential was added.
+4. Added protected /admin/* routing with a dedicated administrator layout. Student and faculty sessions are redirected away from administrator routes.
+5. Added the administrator sidebar entries: Dashboard, User Management, Student Management, Faculty Management, Faculty Approvals, Department Management, Research Projects, Publications, Reports, Activity Logs, My Profile, Settings and Logout.
+6. Added live administrator statistics for registered users, students, faculty, pending faculty approvals, active departments, active accounts, suspended accounts, research projects and publications.
+7. Added database-backed student/faculty directories with search, role/status/department filtering, profile detail expansion, secure department reassignment and suspend/reactivate actions.
+8. Added faculty approval actions with a required rejection reason, preserving the existing admin_review_faculty RPC workflow.
+9. Added Department Management with add, edit, activate/deactivate, search/filter and department-wise student/faculty counts. Departments are never deleted by the UI.
+10. Added empty states for future administrator projects, publications and reports modules; no fake records or statistics were introduced.
+11. Added the searchable, Supabase-backed department picker to registration. Selection is mandatory and stores department_id in the profile metadata used by the existing auth trigger.
+12. Added department display to the student/faculty dashboard header and retained the department selection in profile settings.
+
+New SQL migration
+-----------------
+
+File: supabase/migrations/004_department_fix.sql
+
+The migration:
+
+- seeds the requested departments idempotently without duplicating an existing code or name;
+- normalizes legacy Mechanical Engineering and Civil Engineering codes to MECH and CIVIL without changing row IDs;
+- adds an anonymous read policy for active departments while leaving RLS enabled;
+- validates that student and faculty profiles have an active department_id;
+- prevents duplicate department names and relies on the existing unique department code constraint;
+- keeps registration-created student/faculty profiles working;
+- safely skips automatic profile creation for dashboard-created Auth users that have no public registration payload, enabling explicit administrator bootstrap in the SQL Editor.
+
+Migration execution
+-------------------
+
+1. Confirm 001_schema.sql, 002_rls.sql and 003_admin_and_storage.sql are already applied.
+2. In Supabase Dashboard, open SQL Editor and create a new query.
+3. Copy the complete contents of supabase/migrations/004_department_fix.sql into the query and run it once.
+4. Confirm the query completes successfully. Do not modify or rerun the first three migrations.
+5. Confirm the seed with:
+
+   select name, code, is_active
+   from public.departments
+   order by name;
+
+First administrator bootstrap
+-----------------------------
+
+This does not require a department or an existing administrator approval.
+
+1. In Supabase Dashboard, open Authentication > Users > Add user.
+2. Create the administrator email and password. Use the Dashboard form, not the public ResearchHub registration form. Confirm the email if the project requires email confirmation.
+3. Copy the new Auth user's UUID.
+4. In SQL Editor, execute the following after replacing the two placeholder values. The query is intended for the trusted Supabase SQL Editor only:
+
+   insert into public.profiles (id, email, full_name, role, account_status, approval_status, department_id)
+   select id, lower(email), 'Research Administrator', 'admin', 'active', 'approved', null
+   from auth.users
+   where id = 'AUTH_USER_UUID_HERE'::uuid
+   on conflict (id) do update
+      set email = excluded.email,
+          full_name = excluded.full_name,
+          role = 'admin',
+          account_status = 'active',
+          approval_status = 'approved',
+          department_id = null,
+          updated_at = timezone('utc', now());
+
+5. Verify the bootstrap row:
+
+   select id, email, role, account_status, approval_status, department_id
+   from public.profiles
+   where id = 'AUTH_USER_UUID_HERE'::uuid;
+
+6. Open /admin-login in ResearchHub and sign in with the same email and password. The user should be sent to /admin/dashboard.
+
+Verification status
+------------------
+
+Live-tested in this workspace:
+
+- npm run lint: passed with no errors or warnings.
+- npm run build: passed successfully. Vite emitted only its existing large-chunk advisory.
+- Local Vite server responded HTTP 200 at http://127.0.0.1:5173/.
+- Static route/component review confirms the admin login route, protected admin routes, logout action, admin navigation, Supabase count queries, department CRUD calls and existing faculty approval RPC calls are wired.
+
+Not live-tested here because the new migration was not executed and no real Supabase administrator credentials were used:
+
+- running 004_department_fix.sql in the project Supabase instance;
+- creating the first administrator in Supabase Dashboard;
+- administrator login against the live project;
+- add/edit/activate/deactivate department operations against live data;
+- student and faculty registration after the migration;
+- faculty approval and approved-faculty login;
+- logout/session persistence across a real browser refresh;
+- cross-role attempts to access /admin routes.
+
+These are the required manual acceptance tests after executing the migration and bootstrap SQL. No live Supabase success is claimed above.
